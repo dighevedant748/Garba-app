@@ -1,0 +1,269 @@
+import React, { useState, useEffect, useRef } from "react";
+import QRCode from "qrcode";
+// Note: If you want camera scanning, install `html5-qrcode` and uncomment scanner code below.
+// import { Html5Qrcode } from "html5-qrcode";
+
+// Default export React component
+export default function GarbaRegistrationApp() {
+  const [name, setName] = useState("");
+  const [mobile, setMobile] = useState("");
+  const [collegeId, setCollegeId] = useState("");
+  const [idImage, setIdImage] = useState(null); // base64 image
+  const [registrations, setRegistrations] = useState([]);
+  const [message, setMessage] = useState("");
+  const [selected, setSelected] = useState(null);
+  const qrCanvasRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    // load existing registrations from localStorage
+    const raw = localStorage.getItem("garba_regs_v1");
+    if (raw) setRegistrations(JSON.parse(raw));
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("garba_regs_v1", JSON.stringify(registrations));
+  }, [registrations]);
+
+  function readFileAsDataURL(file) {
+    return new Promise((res, rej) => {
+      const reader = new FileReader();
+      reader.onload = (e) => res(e.target.result);
+      reader.onerror = (e) => rej(e);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const data = await readFileAsDataURL(file);
+      setIdImage(data);
+    } catch (err) {
+      console.error(err);
+      setMessage("Image read error");
+    }
+  }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    setMessage("");
+    // basic validation
+    if (!name.trim() || !mobile.trim() || !collegeId.trim() || !idImage) {
+      setMessage("Sarva fields bhara ani ID photo upload kara.");
+      return;
+    }
+    if (!/^\d{10}$/.test(mobile.trim())) {
+      setMessage("Mobile number 10 digits asava.");
+      return;
+    }
+
+    const id = "GARB" + Date.now().toString(36).toUpperCase();
+    const reg = { id, name: name.trim(), mobile: mobile.trim(), collegeId: collegeId.trim(), idImage };
+
+    // generate QR data: we will encode only the id (to keep QR small). The app will lookup id in localStorage on scan.
+    const qrData = id;
+    const canvas = qrCanvasRef.current;
+    try {
+      await QRCode.toCanvas(canvas, qrData, { width: 240 });
+    } catch (err) {
+      console.error("QR error", err);
+    }
+
+    setRegistrations((s) => [reg, ...s]);
+    setName("");
+    setMobile("");
+    setCollegeId("");
+    setIdImage(null);
+    if (fileInputRef.current) fileInputRef.current.value = null;
+    setMessage("Registration successful — QR generated below. Download it or show on-screen at entry.");
+    setSelected(reg);
+  }
+
+  function downloadCanvasAsPng(canvas, filename = "qr.png") {
+    const url = canvas.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+  }
+
+  function handleDownloadQR(reg) {
+    // draw qr for reg.id to an offscreen canvas and download
+    const off = document.createElement("canvas");
+    QRCode.toCanvas(off, reg.id, { width: 400 }).then(() => {
+      const link = document.createElement("a");
+      link.href = off.toDataURL("image/png");
+      link.download = `${reg.name.replace(/\s+/g, "_")}_${reg.id}.png`;
+      link.click();
+    });
+  }
+
+  function handleDownloadIdImage(reg) {
+    const a = document.createElement("a");
+    a.href = reg.idImage;
+    a.download = `${reg.name.replace(/\s+/g, "_")}_id.png`;
+    a.click();
+  }
+
+  function lookupById(qrId) {
+    return registrations.find((r) => r.id === qrId) || null;
+  }
+
+  // Simple QR "scanner" input: paste/enter scanned QR text
+  const [scannedText, setScannedText] = useState("");
+  const [scanResult, setScanResult] = useState(null);
+
+  function handleManualScanSubmit(e) {
+    e.preventDefault();
+    const found = lookupById(scannedText.trim());
+    if (found) {
+      setScanResult(found);
+    } else {
+      setScanResult({ error: "Users sathi ID sadh found nahi" });
+    }
+  }
+
+  // OPTIONAL: camera scanner placeholder (requires html5-qrcode lib). Provided as comments for later enablement.
+  // const scannerRef = useRef(null);
+  // async function startCameraScanner() {
+  //   if (scannerRef.current) return;
+  //   const html5QrCode = new Html5Qrcode("qr-reader");
+  //   scannerRef.current = html5QrCode;
+  //   try {
+  //     await html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, (decoded) => {
+  //       const found = lookupById(decoded);
+  //       if (found) setScanResult(found);
+  //     });
+  //   } catch (err) {
+  //     console.error(err);
+  //   }
+  // }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-white to-slate-50 p-6">
+      <div className="max-w-4xl mx-auto bg-white shadow-lg rounded-2xl p-6">
+        <h1 className="text-2xl font-bold mb-4">College Garba — Entry Registration</h1>
+        <p className="mb-4">Fakta college students sathi. Nav, mobile, college ID no. ani ID card cha photo upload kara. Pratyek registrant la unique QR milel jo entry var scan karun verify karta yeil.</p>
+
+        <form onSubmit={handleRegister} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-sm">Full Name</label>
+            <input value={name} onChange={(e) => setName(e.target.value)} className="w-full p-2 border rounded" />
+          </div>
+          <div>
+            <label className="block text-sm">Mobile (10 digits)</label>
+            <input value={mobile} onChange={(e) => setMobile(e.target.value)} className="w-full p-2 border rounded" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-sm">College ID / Roll No</label>
+            <input value={collegeId} onChange={(e) => setCollegeId(e.target.value)} className="w-full p-2 border rounded" />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-sm">Upload college ID card photo (JPEG/PNG)</label>
+            <input ref={fileInputRef} accept="image/*" type="file" onChange={handleUpload} className="w-full p-2" />
+            {idImage && (
+              <div className="mt-2 flex items-center gap-3">
+                <img src={idImage} alt="id" className="w-24 h-24 object-cover rounded border" />
+                <div>
+                  <div className="text-sm">Preview</div>
+                  <button type="button" onClick={() => { const a = document.createElement('a'); a.href = idImage; a.download = 'id_preview.png'; a.click(); }} className="mt-1 px-2 py-1 rounded bg-slate-100">Download</button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="sm:col-span-2 flex items-center gap-3">
+            <button className="px-4 py-2 bg-indigo-600 text-white rounded" type="submit">Register & Generate QR</button>
+            <button type="button" onClick={() => { setName(''); setMobile(''); setCollegeId(''); setIdImage(null); if (fileInputRef.current) fileInputRef.current.value = null; setMessage(''); }} className="px-4 py-2 border rounded">Clear</button>
+          </div>
+        </form>
+
+        {message && <div className="mt-4 p-3 bg-green-50 border-l-4 border-green-400">{message}</div>}
+
+        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div>
+            <h2 className="font-semibold mb-2">Latest QR Preview</h2>
+            <div className="p-4 border rounded">
+              <canvas ref={qrCanvasRef} />
+              <div className="mt-3 flex gap-2">
+                <button onClick={() => { if (qrCanvasRef.current) downloadCanvasAsPng(qrCanvasRef.current, 'latest_qr.png'); }} className="px-3 py-1 border rounded">Download QR</button>
+                {selected && <button onClick={() => handleDownloadIdImage(selected)} className="px-3 py-1 border rounded">Download ID Photo</button>}
+              </div>
+            </div>
+
+            <h3 className="mt-4 font-semibold">All Registrations</h3>
+            <div className="mt-2 max-h-64 overflow-auto border rounded p-2">
+              {registrations.length === 0 && <div className="text-sm text-slate-500">Kahi registrations nahit.</div>}
+              {registrations.map((r) => (
+                <div key={r.id} className="flex items-center gap-3 p-2 border-b last:border-b-0">
+                  <img src={r.idImage} alt="id" className="w-12 h-12 object-cover rounded" />
+                  <div className="flex-1">
+                    <div className="font-medium">{r.name}</div>
+                    <div className="text-sm text-slate-500">{r.mobile} • {r.collegeId}</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => { setSelected(r); QRCode.toCanvas(qrCanvasRef.current, r.id, { width: 240 }); }} className="px-2 py-1 border rounded">Show QR</button>
+                    <button onClick={() => handleDownloadQR(r)} className="px-2 py-1 border rounded">Download QR</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h2 className="font-semibold mb-2">Entry Verification (Scan QR)</h2>
+            <div className="p-3 border rounded">
+              <p className="text-sm mb-2">Scanner modal: camera-based scanner can be enabled by adding <code>html5-qrcode</code> library. For now, paste the scanned QR text or use the Show QR button to display QR on-screen and manually verify.</p>
+
+              <form onSubmit={handleManualScanSubmit} className="flex gap-2">
+                <input value={scannedText} onChange={(e) => setScannedText(e.target.value)} placeholder="Paste scanned QR text (ID)" className="flex-1 p-2 border rounded" />
+                <button className="px-3 py-1 bg-emerald-600 text-white rounded">Lookup</button>
+              </form>
+
+              <div className="mt-4">
+                {scanResult ? (
+                  scanResult.error ? (
+                    <div className="text-red-600">{scanResult.error}</div>
+                  ) : (
+                    <div className="border rounded p-3 flex gap-3 items-center">
+                      <img src={scanResult.idImage} alt="id" className="w-24 h-24 object-cover rounded" />
+                      <div>
+                        <div className="font-medium text-lg">{scanResult.name}</div>
+                        <div className="text-sm">{scanResult.mobile} • {scanResult.collegeId}</div>
+                        <div className="mt-2 flex gap-2">
+                          <button onClick={() => handleDownloadQR(scanResult)} className="px-2 py-1 border rounded">Download QR</button>
+                          <button onClick={() => handleDownloadIdImage(scanResult)} className="px-2 py-1 border rounded">Download ID</button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                ) : (
+                  <div className="text-sm text-slate-500">Kahi scan result nahi yet.</div>
+                )}
+              </div>
+
+              {/* Camera scanner placeholder (uncomment to use with Html5Qrcode) */}
+              {/* <div id="qr-reader" style={{ width: '100%', marginTop: 12 }}></div>
+              <div className="mt-2"><button onClick={startCameraScanner} className="px-3 py-1 border rounded">Start Camera Scanner</button></div> */}
+            </div>
+
+            <div className="mt-6">
+              <h3 className="font-semibold">How to use at entry</h3>
+              <ol className="list-decimal ml-5 mt-2 text-sm">
+                <li>Guest shows QR (on their phone or printed).</li>
+                <li>Scan QR with a QR scanner app or camera — it will contain a small ID like <code>GARBXXXXX</code>.</li>
+                <li>Paste the scanned text into the box above or click "Show QR" from the registrations list to display that person's QR on-screen for manual verification.</li>
+                <li>If ID found, the app shows name & their college ID photo — allow entry only if college ID matches your institution.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 text-sm text-slate-500">Note: This demo stores data in the browser (localStorage). For production, you'll want a server, authentication, and secure storage.</div>
+      </div>
+    </div>
+  );
+}
